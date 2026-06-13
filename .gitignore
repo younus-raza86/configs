@@ -1,0 +1,62 @@
+# Emacs autosave and backup files
+*~
+\#*\#
+.\#*
+
+# Lock files
+.lock
+
+# VS code
+.vscode/
+.vscode-test/
+.vscode-test-coverage/
+.vs/ 
+# Compiled elisp files
+*.elc
+
+# Elisp package archives
+elpa/
+
+# Straight.el / package managers
+straight/
+eln-cache/
+
+# Cache directories
+.cache/
+.cache-loader/
+emacs.d/.cache/
+
+# Transient / history / sessions
+transient/
+history
+places
+savehist
+recentf
+bookmarks
+
+# Project-specific artifacts
+projectile-bookmarks.eld
+projectile.cache
+
+# Org mode generated files
+*.org~
+*.org-id-locations
+
+# TRAMP
+tramp
+
+# Desktop/session saves
+.desktop
+.desktop.lock
+
+# LSP / language servers
+lsp-session-v1
+.lsp-session-v1
+
+# Magit temp files
+git-commit-msg
+COMMIT_EDITMSG
+
+# Misc OS junk
+.DS_Store
+Thumbs.db

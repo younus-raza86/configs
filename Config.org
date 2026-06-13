@@ -1,0 +1,892 @@
+#+title: Emacs Org / Org Modern / Org Roam / Babel Config
+#+author: Mohammed Younus Raza
+#+startup: overview
+#+property: header-args:emacs-lisp :tangle ~/.emacs.d/Config.el :mkdirp yes
+
+* How to use
+
+1. Save this file as =~/.emacs.d/Config.org=.
+2. Open it in Emacs.
+3. Run =M-x org-babel-tangle= or press =C-c C-v t=.
+4. Ensure =~/.emacs.d/init.el= contains:
+
+   #+begin_src emacs-lisp :tangle no
+   (load-file "~/.emacs.d/Config.el")
+   #+end_src
+
+5. Restart the daemon:
+
+   #+begin_src shell :tangle no
+   emacsclient -e "(kill-emacs)"
+   emacs --daemon
+   emacsclient -c
+   #+end_src
+
+This file tangles to =~/.emacs.d/Config.el=.
+
+Important fix in this version:
+- =C-c r= is now a real prefix key, so bindings such as =C-c r f= and =C-c r d t= work.
+- =C-c r= is reserved for Org-roam. Config reload moved to =C-c C-r=.
+- Magit/transient fix added via =package-install-upgrade-built-in=.
+
+* Early init and package setup
+
+#+begin_src emacs-lisp
+;;; Config.el --- Tangled from Config.org -*- lexical-binding: t; -*-
+
+(require 'subr-x)
+
+(setq inhibit-startup-screen t
+      initial-scratch-message nil
+      ring-bell-function #'ignore
+      redisplay-dont-pause t)
+
+(menu-bar-mode -1)
+(tool-bar-mode -1)
+(scroll-bar-mode -1)
+(global-display-line-numbers-mode 1)
+(column-number-mode 1)
+
+(require 'package)
+
+;; Required so package.el can upgrade built-in packages like transient for Magit.
+(setq package-install-upgrade-built-in t)
+
+(setq package-archives
+      '(("gnu"    . "https://elpa.gnu.org/packages/")
+        ("nongnu" . "https://elpa.nongnu.org/nongnu/")
+        ("melpa"  . "https://melpa.org/packages/")))
+
+(package-initialize)
+
+(unless package-archive-contents
+  (package-refresh-contents))
+
+(unless (package-installed-p 'use-package)
+  (package-install 'use-package))
+
+(require 'use-package)
+(setq use-package-always-ensure t)
+
+;; Prefix maps must exist before any package tries to bind keys under C-c r.
+(define-prefix-command 'my/roam-map)
+(global-set-key (kbd "C-c r") 'my/roam-map)
+
+(define-prefix-command 'my/roam-dailies-map)
+(define-key my/roam-map (kbd "d") 'my/roam-dailies-map)
+#+end_src
+
+* Housekeeping — keep roam clean
+
+#+begin_src emacs-lisp
+(setq backup-directory-alist
+      `(("." . "~/.emacs.d/tmp/backups")))
+
+(setq auto-save-file-name-transforms
+      `((".*" "~/.emacs.d/tmp/auto-saves/" t)))
+
+(setq create-lockfiles nil)
+
+(setq custom-file (expand-file-name "custom.el" user-emacs-directory))
+(when (file-exists-p custom-file)
+  (load custom-file))
+
+(make-directory "~/.emacs.d/tmp/backups/" t)
+(make-directory "~/.emacs.d/tmp/auto-saves/" t)
+#+end_src
+
+* User paths
+
+#+begin_src emacs-lisp
+(defvar my/org-directory
+  (expand-file-name "~/org/")
+  "Main Org directory.")
+
+(defvar my/org-roam-directory
+  (expand-file-name "~/org/roam/")
+  "Org-roam notes directory.")
+
+(defvar my/org-agenda-directory
+  (expand-file-name "~/org/agenda/")
+  "Org agenda directory.")
+
+(defvar my/plantuml-jar-path
+  (expand-file-name "~/tools/plantuml.jar")
+  "Path to plantuml.jar.")
+
+(defvar my/mermaid-cli-path
+  (cond
+   ((executable-find "mmdc")     "mmdc")
+   ((executable-find "mmdc.cmd") "mmdc.cmd")
+   (t "mmdc"))
+  "Path to Mermaid CLI executable.")
+
+(dolist (dir (list my/org-directory
+                   my/org-agenda-directory
+                   my/org-roam-directory
+                   (expand-file-name "concepts/"   my/org-roam-directory)
+                   (expand-file-name "patterns/"   my/org-roam-directory)
+                   (expand-file-name "meetings/"   my/org-roam-directory)
+                   (expand-file-name "projects/"   my/org-roam-directory)
+                   (expand-file-name "people/"     my/org-roam-directory)
+                   (expand-file-name "areas/"      my/org-roam-directory)
+                   (expand-file-name "decisions/"  my/org-roam-directory)
+                   (expand-file-name "incidents/"  my/org-roam-directory)
+                   (expand-file-name "literature/" my/org-roam-directory)
+                   (expand-file-name "weekly/"     my/org-roam-directory)
+                   (expand-file-name "daily/"      my/org-roam-directory)))
+  (make-directory dir t))
+#+end_src
+
+* macOS PATH fix
+
+Harmless on WSL/Linux. Useful if you later reuse this on macOS GUI Emacs.
+
+#+begin_src emacs-lisp
+(use-package exec-path-from-shell
+  :config
+  (when (memq window-system '(mac ns))
+    (setq exec-path-from-shell-variables
+          '("PATH" "MANPATH" "NVM_DIR" "JAVA_HOME"))
+    (exec-path-from-shell-initialize)))
+#+end_src
+
+* Frame placement — WSL / daemon friendly
+
+#+begin_src emacs-lisp
+(defun my/emacs-place-frame-top-right (&optional frame)
+  "Place FRAME at the top-right corner after it is fully created."
+  (let ((frame (or frame (selected-frame))))
+    (run-at-time
+     0.1 nil
+     (lambda (f)
+       (when (and (frame-live-p f) (display-graphic-p f))
+         (with-selected-frame f
+           (let* ((padding-x 20)
+                  (padding-y 20)
+                  (screen-width (display-pixel-width))
+                  (frame-width (frame-pixel-width f))
+                  (x (max 0 (- screen-width frame-width padding-x))))
+             (set-frame-position f x padding-y)))))
+     frame)))
+
+(setq default-frame-alist
+      '((width . 100)
+        (height . 40)))
+
+(add-hook 'window-setup-hook
+          (lambda ()
+            (my/emacs-place-frame-top-right (selected-frame))))
+
+(add-hook 'after-make-frame-functions #'my/emacs-place-frame-top-right)
+
+(add-hook 'server-after-make-frame-hook
+          (lambda ()
+            (my/emacs-place-frame-top-right (selected-frame))))
+#+end_src
+
+* Startup workspace
+
+#+begin_src emacs-lisp
+(defun my/startup-dashboard ()
+  "Open inbox on the left and Org-roam backlinks on the right."
+  (when (and (display-graphic-p)
+             (boundp 'my/org-directory))
+    (delete-other-windows)
+    (find-file (expand-file-name "inbox.org" my/org-directory))
+    (when (fboundp 'org-roam-buffer-toggle)
+      (split-window-right)
+      (other-window 1)
+      (org-roam-buffer-toggle)
+      (other-window -1))))
+
+(add-hook 'emacs-startup-hook #'my/startup-dashboard)
+#+end_src
+
+* Reload config
+
+#+begin_src emacs-lisp
+(defun reload-config ()
+  "Tangle and reload ~/.emacs.d/Config.org."
+  (interactive)
+  (org-babel-load-file "~/.emacs.d/Config.org"))
+
+;; C-c r is the Org-roam prefix. Reload config uses C-c C-r.
+(global-set-key (kbd "C-c C-r") #'reload-config)
+#+end_src
+
+* Fonts and visual polish
+
+#+begin_src emacs-lisp
+(defun my/font-installed-p (font-name)
+  "Return non-nil when FONT-NAME is installed."
+  (find-font (font-spec :name font-name)))
+
+(let ((mono-font (cond
+                  ((my/font-installed-p "JetBrains Mono") "JetBrains Mono")
+                  ((my/font-installed-p "Iosevka")        "Iosevka")
+                  ((my/font-installed-p "Cascadia Code")  "Cascadia Code")
+                  ((my/font-installed-p "Consolas")       "Consolas")
+                  (t "Monospace")))
+      (variable-font (cond
+                      ((my/font-installed-p "Georgia")       "Georgia")
+                      ((my/font-installed-p "Iosevka Aile") "Iosevka Aile")
+                      ((my/font-installed-p "Segoe UI")      "Segoe UI")
+                      (t "Sans Serif"))))
+  (set-face-attribute 'default nil :family mono-font :height 120)
+  (set-face-attribute 'fixed-pitch nil :family mono-font :height 1.0)
+  (set-face-attribute 'variable-pitch nil :family variable-font :height 1.08))
+#+end_src
+
+* Theme
+
+#+begin_src emacs-lisp
+(use-package modus-themes
+  :config
+  (setq modus-themes-italic-constructs  t
+        modus-themes-bold-constructs    t
+        modus-themes-mixed-fonts        t
+        modus-themes-org-blocks         'gray-background
+        modus-themes-headings
+        '((1 . (variable-pitch 1.5))
+          (2 . (variable-pitch 1.3))
+          (3 . (variable-pitch 1.15))
+          (t . (variable-pitch 1.0))))
+  (load-theme 'modus-operandi t))
+#+end_src
+
+* Visual fill column
+
+#+begin_src emacs-lisp
+(use-package visual-fill-column
+  :hook ((org-mode . visual-line-mode)
+         (org-mode . visual-fill-column-mode))
+  :custom
+  (visual-fill-column-width 110)
+  (visual-fill-column-center-text t))
+#+end_src
+
+* Fixed-pitch face overrides for org
+
+#+begin_src emacs-lisp
+(defun my/org-fixed-pitch-faces ()
+  "Force fixed-pitch font on org faces that need alignment."
+  (dolist (face '(org-table org-formula org-code org-verbatim org-block
+                  org-block-begin-line org-block-end-line org-meta-line
+                  org-document-info-keyword org-checkbox org-tag
+                  org-special-keyword org-property-value org-drawer org-date))
+    (when (facep face)
+      (set-face-attribute face nil :inherit 'fixed-pitch))))
+
+(with-eval-after-load 'org
+  (my/org-fixed-pitch-faces))
+#+end_src
+
+* Org core
+
+#+begin_src emacs-lisp
+(use-package org
+  :ensure nil
+  :hook ((org-mode . org-indent-mode))
+  :bind (("C-c a" . org-agenda)
+         ("C-c c" . org-capture)
+         ("C-c l" . org-store-link))
+  :custom
+  (org-directory my/org-directory)
+  (org-default-notes-file (expand-file-name "inbox.org" my/org-directory))
+  (org-startup-indented t)
+  (org-hide-emphasis-markers t)
+  (org-pretty-entities t)
+  (org-ellipsis " ▾")
+  (org-auto-align-tags nil)
+  (org-tags-column 0)
+  (org-special-ctrl-a/e t)
+  (org-insert-heading-respect-content t)
+  (org-log-done 'time)
+  (org-log-into-drawer t)
+  (org-enforce-todo-dependencies t)
+  (org-startup-with-inline-images t)
+  (org-image-actual-width 640)
+  (org-return-follows-link t)
+  (org-confirm-babel-evaluate nil)
+
+  (org-todo-keywords
+   '((sequence "TODO(t)" "NEXT(n)" "STARTED(s!)"
+               "WAITING(w@/!)" "BLOCKED(b@/!)" "SOMEDAY(m)"
+               "|" "DONE(d!)" "CANCELLED(c@)")))
+
+  (org-todo-keyword-faces
+   '(("TODO"      . (:foreground "#a60000" :weight bold))
+     ("NEXT"      . (:foreground "#005f5f" :weight bold))
+     ("STARTED"   . (:foreground "#005f8f" :weight bold))
+     ("WAITING"   . (:foreground "#884900" :weight bold))
+     ("BLOCKED"   . (:foreground "#7f0000" :weight bold))
+     ("SOMEDAY"   . (:foreground "#5f5f5f" :weight bold))
+     ("DONE"      . (:foreground "#006800" :weight bold))
+     ("CANCELLED" . (:foreground "#6f6f6f" :weight bold))))
+  :config
+  (setq org-src-fontify-natively t
+        org-src-tab-acts-natively t
+        org-edit-src-content-indentation 0))
+#+end_src
+
+* Org-agenda — execution dashboards
+
+#+begin_src emacs-lisp
+(use-package org-agenda
+  :ensure nil
+  :config
+  (setq org-agenda-files
+        (list (expand-file-name "meetings/"  my/org-roam-directory)
+              (expand-file-name "projects/"  my/org-roam-directory)
+              (expand-file-name "people/"    my/org-roam-directory)
+              (expand-file-name "areas/"     my/org-roam-directory)
+              (expand-file-name "weekly/"    my/org-roam-directory)
+              (expand-file-name "daily/"     my/org-roam-directory)
+              my/org-directory))
+
+  (setq org-agenda-window-setup 'current-window
+        org-agenda-span 7
+        org-agenda-start-on-weekday 1
+        org-agenda-skip-deadline-if-done t
+        org-agenda-skip-scheduled-if-done t)
+
+  (setq org-agenda-custom-commands
+        '(("w" "Work Dashboard"
+           ((agenda "" ((org-agenda-span 1)
+                        (org-agenda-overriding-header "📅 Today")))
+            (todo "NEXT" ((org-agenda-overriding-header "🔥 Next Tasks")))
+            (todo "STARTED" ((org-agenda-overriding-header "⚡ In Progress")))
+            (todo "WAITING|BLOCKED" ((org-agenda-overriding-header "⛔ Blocked / Waiting")))
+            (tags-todo "+LEVEL=1+TODO=\"TODO\"" ((org-agenda-overriding-header "📥 Inbox")))))
+
+          ("p" "Project Health Dashboard"
+           ((tags "project" ((org-agenda-overriding-header "📦 Project Files / Project-Tagged Items")))
+            (tags-todo "+project+TODO=\"NEXT\"" ((org-agenda-overriding-header "🚀 Project Next Actions")))
+            (tags-todo "+project+TODO=\"STARTED\"" ((org-agenda-overriding-header "⚡ Active Project Work")))
+            (tags-todo "+project+TODO=\"WAITING\"|+project+TODO=\"BLOCKED\"" ((org-agenda-overriding-header "⚠️ Project Risks / Blockers")))
+            (tags-todo "+project+TODO=\"DONE\"" ((org-agenda-overriding-header "✅ Project Wins")))
+            (tags-todo "+project+TODO=\"CANCELLED\"" ((org-agenda-overriding-header "🚫 Cancelled Project Work")))))
+
+          ("r" "Weekly Review"
+           ((agenda "" ((org-agenda-span 7)
+                        (org-agenda-overriding-header "📅 This Week")))
+            (todo "DONE" ((org-agenda-overriding-header "✅ Completed")))
+            (todo "CANCELLED" ((org-agenda-overriding-header "🚫 Cancelled / Dropped")))
+            (todo "NEXT" ((org-agenda-overriding-header "➡️ Carry Forward")))
+            (todo "WAITING|BLOCKED" ((org-agenda-overriding-header "⛔ Still Blocked"))))))))
+#+end_src
+
+* Project Health — Red / Amber / Green dashboard
+
+Run with =C-c p h=.
+
+#+begin_src emacs-lisp
+(defun my/project-health--count-regexp (regexp)
+  "Count matches for REGEXP in the current buffer."
+  (save-excursion
+    (goto-char (point-min))
+    (let ((count 0))
+      (while (re-search-forward regexp nil t)
+        (setq count (1+ count)))
+      count)))
+
+(defun my/project-health--title ()
+  "Return project title for current Org buffer."
+  (save-excursion
+    (goto-char (point-min))
+    (cond
+     ((re-search-forward "^#\\+TITLE:[ \\t]*\\(.*\\)$" nil t)
+      (string-trim (match-string 1)))
+     ((buffer-file-name)
+      (file-name-base (buffer-file-name)))
+     (t "Untitled project"))))
+
+(defun my/project-health--file-summary (file)
+  "Return a plist describing project health for FILE."
+  (with-temp-buffer
+    (insert-file-contents file)
+    (let* ((title (my/project-health--title))
+           (blocked (my/project-health--count-regexp "^\\*+ +BLOCKED\\b"))
+           (waiting (my/project-health--count-regexp "^\\*+ +WAITING\\b"))
+           (started (my/project-health--count-regexp "^\\*+ +STARTED\\b"))
+           (next (my/project-health--count-regexp "^\\*+ +NEXT\\b"))
+           (todo (my/project-health--count-regexp "^\\*+ +TODO\\b"))
+           (done (my/project-health--count-regexp "^\\*+ +DONE\\b"))
+           (cancelled (my/project-health--count-regexp "^\\*+ +CANCELLED\\b"))
+           (status (cond
+                    ((> blocked 0) "🔴 RED")
+                    ((or (> waiting 0) (= (+ next started) 0)) "🟠 AMBER")
+                    (t "🟢 GREEN"))))
+      (list :file file :title title :status status
+            :blocked blocked :waiting waiting :started started
+            :next next :todo todo :done done :cancelled cancelled))))
+
+(defun my/project-health--project-files ()
+  "Return all project org files."
+  (let ((project-dir (expand-file-name "projects/" my/org-roam-directory)))
+    (when (file-directory-p project-dir)
+      (directory-files-recursively project-dir "\\.org$"))))
+
+(defun my/project-health-dashboard ()
+  "Show a Red / Amber / Green project health dashboard."
+  (interactive)
+  (let* ((files (or (my/project-health--project-files) '()))
+         (summaries (mapcar #'my/project-health--file-summary files))
+         (buffer (get-buffer-create "*Project Health*")))
+    (with-current-buffer buffer
+      (setq buffer-read-only nil)
+      (erase-buffer)
+      (insert "#+title: Project Health Dashboard\n\n")
+      (insert "Rules:\n")
+      (insert "- 🔴 RED = at least one BLOCKED task\n")
+      (insert "- 🟠 AMBER = WAITING task exists, or no NEXT/STARTED task\n")
+      (insert "- 🟢 GREEN = has NEXT/STARTED and no blocker\n\n")
+      (insert "| Status | Project | NEXT | STARTED | WAITING | BLOCKED | TODO | DONE | CANCELLED | File |\n")
+      (insert "|--------+---------+------+---------+---------+---------+------+------+-----------+------|\n")
+      (dolist (s summaries)
+        (insert (format "| %s | %s | %d | %d | %d | %d | %d | %d | %d | [[file:%s][open]] |\n"
+                        (plist-get s :status)
+                        (plist-get s :title)
+                        (plist-get s :next)
+                        (plist-get s :started)
+                        (plist-get s :waiting)
+                        (plist-get s :blocked)
+                        (plist-get s :todo)
+                        (plist-get s :done)
+                        (plist-get s :cancelled)
+                        (plist-get s :file))))
+      (org-mode)
+      (goto-char (point-min))
+      (setq buffer-read-only t))
+    (switch-to-buffer buffer)))
+
+(global-set-key (kbd "C-c p h") #'my/project-health-dashboard)
+#+end_src
+
+* Org capture templates — inbox + quick capture
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'org
+  (setq org-capture-templates
+        `(("t" "Task → Inbox" entry
+           (file+headline ,(expand-file-name "inbox.org" my/org-directory) "Tasks")
+           "* TODO %?\n:PROPERTIES:\n:CREATED: %U\n:END:\n")
+
+          ("n" "Note → Inbox" entry
+           (file+headline ,(expand-file-name "inbox.org" my/org-directory) "Notes")
+           "* %?\n:PROPERTIES:\n:CREATED: %U\n:END:\n")
+
+          ("j" "Journal → Today" entry
+           (file+datetree ,(expand-file-name "journal.org" my/org-directory))
+           "* %<%H:%M> %?\n"))))
+#+end_src
+
+* Org-modern
+
+#+begin_src emacs-lisp
+(use-package org-modern
+  :after org
+  :hook ((org-mode . org-modern-mode)
+         (org-agenda-finalize . org-modern-agenda))
+  :custom
+  (org-modern-star '("◉" "○" "✸" "✿" "◆"))
+  (org-modern-table t)
+  (org-modern-todo t)
+  (org-modern-tag t)
+  (org-modern-block-name t)
+  (org-modern-keyword t)
+  (org-modern-timestamp t)
+  (org-modern-statistics t)
+  (org-modern-checkbox '((?X . "☑") (?- . "◐") (?\s . "☐")))
+  (org-modern-todo-faces
+   '(("TODO" . (:background "#fbbf24" :foreground "#000000"))
+     ("NEXT" . (:background "#60a5fa" :foreground "#000000"))
+     ("STARTED" . (:background "#34d399" :foreground "#000000"))
+     ("WAITING" . (:background "#a78bfa" :foreground "#000000"))
+     ("BLOCKED" . (:background "#f87171" :foreground "#000000"))
+     ("SOMEDAY" . (:background "#d1d5db" :foreground "#000000"))
+     ("DONE" . (:background "#4ade80" :foreground "#000000"))
+     ("CANCELLED" . (:background "#9ca3af" :foreground "#000000")))))
+#+end_src
+
+* mixed-pitch — prose in variable font, code/tables in monospace
+
+#+begin_src emacs-lisp
+(use-package mixed-pitch
+  :hook (org-mode . mixed-pitch-mode)
+  :config
+  (setq mixed-pitch-set-height nil)
+  (dolist (face '(org-table org-code org-block org-checkbox
+                  org-meta-line org-verbatim org-special-keyword
+                  org-property-value org-date org-drawer))
+    (add-to-list 'mixed-pitch-fixed-pitch-faces face)))
+
+(add-hook 'mixed-pitch-mode-hook #'my/org-fixed-pitch-faces)
+#+end_src
+
+* Org Roam — core setup
+
+#+begin_src emacs-lisp
+(use-package org-roam
+  :after org
+  :custom
+  (org-roam-directory (file-truename my/org-roam-directory))
+  (org-roam-db-location (expand-file-name "org-roam.db" my/org-roam-directory))
+  (org-roam-completion-everywhere t)
+  (org-roam-dailies-directory "daily/")
+  (org-roam-node-display-template
+   (concat "${title:60} "
+           (propertize "${tags:40}" 'face 'org-tag)))
+  :bind
+  (("C-c n l" . org-roam-buffer-toggle)
+   ("C-c n f" . org-roam-node-find)
+   ("C-c n g" . org-roam-graph)
+   ("C-c n i" . org-roam-node-insert)
+   ("C-c n c" . org-roam-capture)
+   :map my/roam-map
+   ("f" . org-roam-node-find)
+   ("i" . org-roam-node-insert)
+   ("b" . org-roam-buffer-toggle)
+   ("c" . org-roam-capture)
+   ("g" . org-roam-graph)
+   :map org-mode-map
+   ("C-M-i" . completion-at-point))
+  :config
+  (require 'org-roam-dailies)
+  (when (fboundp 'sqlite-available-p)
+    (when (sqlite-available-p)
+      (setq org-roam-database-connector 'sqlite-builtin)))
+  (org-roam-db-autosync-mode 1)
+  ;; Nested dailies prefix: C-c r d t/c/y
+  (define-key my/roam-dailies-map (kbd "t") #'org-roam-dailies-goto-today)
+  (define-key my/roam-dailies-map (kbd "c") #'org-roam-dailies-capture-today)
+  (define-key my/roam-dailies-map (kbd "y") #'org-roam-dailies-goto-yesterday))
+#+end_src
+
+* Org Roam — office note-taking capture templates
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'org-roam
+  (setq org-roam-capture-templates
+        '(("m" "Meeting" plain
+           "* Attendees\n- %?\n\n* Context\n\n* Key Points\n\n* Decisions\n- \n\n* Action Items\n- [ ] [%<%Y-%m-%d>] \n\n* Open Questions\n- \n\n* Next Meeting\n"
+           :target (file+head "meetings/%<%Y-%m-%d>-${slug}.org"
+                    "#+TITLE: Meeting: ${title}\n#+FILETAGS: :meeting:\n#+DATE: %<%Y-%m-%d>\n\n")
+           :unnarrowed t)
+
+          ("P" "Project" plain
+           "* Goal\n%?\n\n* Health\nStatus: 🟠 AMBER\n\n* Status\nActive\n\n* Success Metrics\n- \n\n* Key Decisions\n\n* People\n- Owner: \n- EM: \n\n* Meeting Log\n\n* Weekly Progress\n** Week of %<%Y-%m-%d>\n\n* Open Questions\n- \n\n* Tasks\n** NEXT Define next action :project:\n"
+           :target (file+head "projects/${slug}.org"
+                    "#+TITLE: Project: ${title}\n#+FILETAGS: :project:active:\n#+DATE: %<%Y-%m-%d>\n\n")
+           :unnarrowed t)
+
+          ("e" "Person" plain
+           "* Role\n%?\n\n* What They Care About\n- \n\n* Communication Style\n\n* My Commitments\n- [ ] \n\n* What They've Told Me\n\n* 1:1 Log\n"
+           :target (file+head "people/${slug}.org"
+                    "#+TITLE: Person: ${title}\n#+FILETAGS: :person:\n#+DATE: %<%Y-%m-%d>\n\n")
+           :unnarrowed t)
+
+          ("A" "Area" plain
+           "* What This Covers\n%?\n\n* Current State\n\n* Active Projects\n\n* Key Metrics\n\n* Runbook\n** When things go wrong\n1. \n\n* Learning Resources\n"
+           :target (file+head "areas/${slug}.org"
+                    "#+TITLE: Area: ${title}\n#+FILETAGS: :area:\n#+DATE: %<%Y-%m-%d>\n\n")
+           :unnarrowed t)
+
+          ("a" "ADR" plain
+           "* Status\nProposed\n\n* Context\n%?\n\n* Decision\n\n* Consequences\n** Positive\n\n** Negative\n\n** Neutral\n\n* Diagram\n#+begin_src mermaid :file ${slug}.png :background-color white\nflowchart TD\n  A[Context] --> B[Decision]\n#+end_src\n"
+           :target (file+head "decisions/adr-${slug}.org"
+                    "#+TITLE: ADR: ${title}\n#+FILETAGS: :adr:decision:\n#+DATE: %<%Y-%m-%d>\n\n")
+           :unnarrowed t)
+
+          ("i" "Incident" plain
+           "* Summary\n%?\n\n* Timeline\n| Time | Event |\n|------+-------|\n|      |       |\n\n* Root Cause\n\n* Contributing Factors\n\n* Action Items\n- [ ] [%<%Y-%m-%d>] \n\n* Prevention\n"
+           :target (file+head "incidents/%<%Y-%m-%d>-${slug}.org"
+                    "#+TITLE: Incident: ${title}\n#+FILETAGS: :incident:\n#+DATE: %<%Y-%m-%d>\n\n")
+           :unnarrowed t)
+
+          ("w" "Weekly Review" plain
+           "* What I Shipped\n\n* What I Learned\n\n* Decisions Made\n\n* Action Items Completed\n- [x] \n\n* Carried Forward\n- [ ] \n\n* Blockers\n\n* Project Health\n- 🔴 Red: \n- 🟠 Amber: \n- 🟢 Green: \n\n* Next Week Focus\n1. \n2. \n3. \n\n* Reflection\n"
+           :target (file+head "weekly/%<%Y-%m-%d>.org"
+                    "#+TITLE: Weekly: ${title}\n#+FILETAGS: :weekly:\n#+DATE: %<%Y-%m-%d>\n\n")
+           :unnarrowed t)
+
+          ("c" "Concept" plain
+           "* Definition\n%?\n\n* Key Properties\n- Property :: value\n\n* How It Works\n\n** Diagram\n#+begin_src mermaid :file ${slug}.png :background-color white\nflowchart TD\n    A -->|label| B\n#+end_src\n\n* Failure Modes\n- \n\n* Mitigations\n- \n\n* Related\n- [[id:][relationship sentence]]\n\n* Drill Card                                             :drill:\nQuestion about ${title}?\n** Answer\n"
+           :target (file+head "concepts/${slug}.org"
+                    "#+TITLE: ${title}\n#+FILETAGS: :concept:\n#+DATE: %<%Y-%m-%d>\n#+ROAM_ALIASES:\n\n")
+           :unnarrowed t)
+
+          ("p" "Pattern" plain
+           "* Intent\n%?\n\n* Structure\n\n** Diagram\n#+begin_src mermaid :file ${slug}.png :background-color white\nflowchart TD\n    A -->|label| B\n#+end_src\n\n* When to Use\n\n* Trade-offs\n| Pro | Con |\n|-----+-----|\n|     |     |\n\n* Examples\n\n* Related\n- [[id:][relationship]]\n"
+           :target (file+head "patterns/${slug}.org"
+                    "#+TITLE: ${title}\n#+FILETAGS: :pattern:\n#+DATE: %<%Y-%m-%d>\n\n")
+           :unnarrowed t)
+
+          ("l" "Literature" plain
+           "* Source\n%?\n\n* Key Ideas\n\n* Quotes\n\n* My Notes\n\n* Links to My Concepts\n- [[id:][relationship]]\n"
+           :target (file+head "literature/${slug}.org"
+                    "#+TITLE: ${title}\n#+FILETAGS: :literature:\n#+DATE: %<%Y-%m-%d>\n#+ROAM_REFS: \n\n")
+           :unnarrowed t)
+
+          ("d" "Default" plain "%?"
+           :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org"
+                    "#+TITLE: ${title}\n#+FILETAGS: :note:\n#+DATE: %<%Y-%m-%d>\n\n")
+           :unnarrowed t)))
+
+  (setq org-roam-dailies-capture-templates
+        '(("d" "daily" entry
+           "* %<%H:%M> %?"
+           :target (file+head "%<%Y-%m-%d>.org"
+                    "#+TITLE: %<%Y-%m-%d>\n#+FILETAGS: :daily:\n\n* Plan\n\n* Notes\n\n* Log\n")))))
+#+end_src
+
+* Org Roam UI — interactive graph
+
+#+begin_src emacs-lisp
+(use-package org-roam-ui
+  :after org-roam
+  :bind (:map my/roam-map
+              ("u" . org-roam-ui-open))
+  :config
+  (setq org-roam-ui-sync-theme t
+        org-roam-ui-follow t
+        org-roam-ui-update-on-save t
+        org-roam-ui-open-on-start nil))
+#+end_src
+
+* Minibuffer completion — vertico + orderless + consult
+
+#+begin_src emacs-lisp
+(use-package vertico
+  :init (vertico-mode)
+  :config (setq vertico-cycle t
+                vertico-count 15))
+
+(use-package orderless
+  :config
+  (setq completion-styles '(orderless basic)
+        completion-category-defaults nil
+        completion-category-overrides '((file (styles partial-completion)))))
+
+(use-package marginalia
+  :init (marginalia-mode))
+
+(use-package consult
+  :bind (("C-s" . consult-line)
+         ("C-x b" . consult-buffer)
+         ("M-g g" . consult-goto-line)
+         ("M-g o" . consult-outline)
+         ("M-s r" . consult-ripgrep))
+  :config (setq consult-preview-key "M-."))
+
+(use-package consult-org-roam
+  :after org-roam
+  :init (consult-org-roam-mode 1)
+  :config (setq consult-org-roam-grep-func #'consult-ripgrep)
+  :bind (:map my/roam-map
+              ("s" . consult-org-roam-search)
+              ("n" . consult-org-roam-file-find)
+              ("B" . consult-org-roam-backlinks)))
+#+end_src
+
+* Babel — Mermaid, PlantUML, and core languages
+
+#+begin_src emacs-lisp
+(use-package ob-mermaid
+  :after org
+  :custom
+  (ob-mermaid-cli-path my/mermaid-cli-path))
+
+(use-package plantuml-mode
+  :mode (("\\.puml\\'" . plantuml-mode)
+         ("\\.plantuml\\'" . plantuml-mode))
+  :custom
+  (plantuml-jar-path my/plantuml-jar-path)
+  (plantuml-default-exec-mode 'jar))
+
+(with-eval-after-load 'org
+  (require 'ob-mermaid)
+  (setq org-plantuml-jar-path my/plantuml-jar-path)
+  (org-babel-do-load-languages
+   'org-babel-load-languages
+   '((emacs-lisp . t)
+     (shell . t)
+     (python . t)
+     (sqlite . t)
+     (mermaid . t)
+     (plantuml . t))))
+#+end_src
+
+* Handy source block templates
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'org
+  (require 'org-tempo)
+  (add-to-list 'org-structure-template-alist
+               '("mermaid" . "src mermaid :file diagram.png :background-color white\nflowchart TD\n  A[Start] --> B[Done]"))
+  (add-to-list 'org-structure-template-alist
+               '("plantuml" . "src plantuml :file diagram.png\n@startuml\nAlice -> Bob: Hello\n@enduml")))
+#+end_src
+
+* org-drill — spaced repetition
+
+#+begin_src emacs-lisp
+(use-package org-drill
+  :config
+  (setq org-drill-scope 'directory
+        org-drill-maximum-items-per-session 30
+        org-drill-spaced-repetition-algorithm 'sm5
+        org-drill-learn-fraction 0.4
+        org-drill-add-random-noise-to-intervals-p t))
+#+end_src
+
+* Git automation — Org-roam repo
+
+#+begin_src emacs-lisp
+(defun my/org-roam-auto-commit ()
+  "Auto-commit Org-roam files after save."
+  (when (and (buffer-file-name)
+             (string-prefix-p (file-truename my/org-roam-directory)
+                              (file-truename (buffer-file-name))))
+    (start-process-shell-command
+     "org-roam-git" nil
+     "cd ~/org/roam && git add . && git commit -m 'update' || true")))
+
+(add-hook 'after-save-hook #'my/org-roam-auto-commit)
+
+(run-at-time "5 min" 300
+             (lambda ()
+               (start-process-shell-command
+                "org-roam-git-push" nil
+                "cd ~/org/roam && git push || true")))
+#+end_src
+
+* Quality of life
+
+#+begin_src emacs-lisp
+(use-package which-key
+  :init (which-key-mode)
+  :config
+  (setq which-key-idle-delay 0.5)
+  (when (fboundp 'which-key-add-key-based-replacements)
+    (which-key-add-key-based-replacements
+      "C-c r" "org-roam"
+      "C-c r d" "org-roam dailies")))
+
+(use-package avy
+  :bind (("C-;" . avy-goto-char-2)
+         ("M-g w" . avy-goto-word-1)))
+
+(use-package expand-region
+  :bind ("C-=" . er/expand-region))
+
+(use-package helpful
+  :bind (("C-h f" . helpful-callable)
+         ("C-h v" . helpful-variable)
+         ("C-h k" . helpful-key)
+         ("C-h x" . helpful-command)))
+
+(use-package magit
+  :bind ("C-c g" . magit-status))
+
+(use-package rainbow-delimiters
+  :hook (prog-mode . rainbow-delimiters-mode))
+#+end_src
+
+* .NET / C# Support
+
+#+begin_src emacs-lisp
+(use-package csharp-mode
+  :mode "\\.cs\\'"
+  :hook (csharp-mode . display-line-numbers-mode))
+
+(use-package eglot
+  :ensure nil
+  :hook (csharp-mode . eglot-ensure)
+  :config
+  (add-to-list 'eglot-server-programs
+               '(csharp-mode . ("csharp-ls"))))
+#+end_src
+
+* Global keybindings
+
+#+begin_src emacs-lisp
+(global-set-key (kbd "C-c a") #'org-agenda)
+(global-set-key (kbd "C-c c") #'org-capture)
+(global-set-key (kbd "C-c l") #'org-store-link)
+(global-set-key (kbd "C-c g") #'magit-status)
+(global-set-key (kbd "C-c p h") #'my/project-health-dashboard)
+;; Do NOT bind C-c r here; C-c r is the Org-roam prefix.
+#+end_src
+
+* Keybinding Reference                                            :noexport:
+
+** Dashboards
+
+| Key       | Action                         |
+|-----------+--------------------------------|
+| =C-c a w= | Work dashboard                 |
+| =C-c a p= | Project agenda health view     |
+| =C-c a r= | Weekly review agenda           |
+| =C-c p h= | Red/Amber/Green project health |
+
+** org-roam
+
+| Key         | Action                    |
+|-------------+---------------------------|
+| =C-c r f=   | Find/create node          |
+| =C-c r i=   | Insert link to node       |
+| =C-c r b=   | Toggle backlinks panel    |
+| =C-c r c=   | Capture with template     |
+| =C-c r g=   | Graph                     |
+| =C-c r u=   | Open graph UI             |
+| =C-c r s=   | Search all nodes          |
+| =C-c r n=   | Find file                 |
+| =C-c r B=   | Backlinks via consult     |
+| =C-c r d t= | Today's daily note        |
+| =C-c r d c= | Capture today             |
+| =C-c r d y= | Yesterday's daily note    |
+
+** Capture templates
+
+| Key | Template      | Saved to               |
+|-----+---------------+------------------------|
+| =m= | Meeting       | meetings/YYYY-MM-DD-*  |
+| =P= | Project       | projects/*             |
+| =e= | Person        | people/*               |
+| =A= | Area          | areas/*                |
+| =a= | ADR           | decisions/adr-*        |
+| =i= | Incident      | incidents/YYYY-MM-DD-* |
+| =w= | Weekly Review | weekly/*               |
+| =c= | Concept       | concepts/*             |
+| =p= | Pattern       | patterns/*             |
+| =l= | Literature    | literature/*           |
+| =d= | Default note  | root/                  |
+
+** Other
+
+| Key       | Action               |
+|-----------+----------------------|
+| =C-c a=   | org-agenda           |
+| =C-c c=   | org-capture          |
+| =C-c g=   | magit-status         |
+| =C-c C-r= | tangle/reload config |
+| =C-;=     | avy jump             |
+| =C-==     | expand-region        |
+| =M-s r=   | ripgrep              |
+
+* Final provide
+
+#+begin_src emacs-lisp
+(provide 'Config)
+;;; Config.el ends here
+#+end_src
+
+* Local Variables
+
+Auto-tangle on every save.
+
+# Local Variables:
+# eval: (add-hook 'after-save-hook #'org-babel-tangle nil t)
+# End:
