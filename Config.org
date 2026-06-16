@@ -153,36 +153,55 @@ Harmless on WSL/Linux. Useful if you later reuse this on macOS GUI Emacs.
 
 * Frame placement — WSL / daemon friendly
 
-#+begin_src emacs-lisp
-(defun my/emacs-place-frame-top-right (&optional frame)
-  "Place FRAME at the top-right corner after it is fully created."
-  (let ((frame (or frame (selected-frame))))
-    (run-at-time
-     0.1 nil
-     (lambda (f)
-       (when (and (frame-live-p f) (display-graphic-p f))
-         (with-selected-frame f
-           (let* ((padding-x 20)
-                  (padding-y 20)
-                  (screen-width (display-pixel-width))
-                  (frame-width (frame-pixel-width f))
-                  (x (max 0 (- screen-width frame-width padding-x))))
-             (set-frame-position f x padding-y)))))
-     frame)))
+* Frame placement - safe top-right
 
+#+begin_src emacs-lisp
+;; Safe top-right placement for laptop/external-monitor changes.
+;; Designed to avoid startup failures when monitor geometry changes.
+
+(defun my/place-frame-top-right-safe (&optional frame)
+  "Place FRAME near top-right of the current monitor safely."
+  (let ((frame (or frame (selected-frame))))
+    (when (and (frame-live-p frame)
+               (display-graphic-p frame))
+      (run-at-time
+       "0.5 sec" nil
+       (lambda (f)
+         (when (frame-live-p f)
+           (ignore-errors
+             ;; Set a reasonable size first.
+             (set-frame-size f 100 40)
+
+             ;; Use monitor workarea if available.
+             ;; workarea format is: (x y width height)
+             (let* ((attrs (frame-monitor-attributes f))
+                    (workarea (alist-get 'workarea attrs))
+                    (monitor-x (nth 0 workarea))
+                    (monitor-y (nth 1 workarea))
+                    (monitor-width (nth 2 workarea))
+                    (padding-x 20)
+                    (padding-y 20)
+                    (frame-width (frame-pixel-width f))
+                    (x (max monitor-x
+                            (- (+ monitor-x monitor-width)
+                               frame-width
+                               padding-x)))
+                    (y (+ monitor-y padding-y)))
+               (set-frame-position f x y)))))
+       frame))))
+
+;; Initial frame
+(add-hook 'window-setup-hook
+          (lambda ()
+            (my/place-frame-top-right-safe (selected-frame))))
+
+;; New frames from emacsclient
+(add-hook 'after-make-frame-functions #'my/place-frame-top-right-safe)
+
+;; Default frame size only; position is handled safely above.
 (setq default-frame-alist
       '((width . 100)
         (height . 40)))
-
-(add-hook 'window-setup-hook
-          (lambda ()
-            (my/emacs-place-frame-top-right (selected-frame))))
-
-(add-hook 'after-make-frame-functions #'my/emacs-place-frame-top-right)
-
-(add-hook 'server-after-make-frame-hook
-          (lambda ()
-            (my/emacs-place-frame-top-right (selected-frame))))
 #+end_src
 
 * Startup workspace
